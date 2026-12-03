@@ -32,6 +32,67 @@ fn authenticates_both_architectures() {
     }
 }
 
+fn zboot_fixture(compression: &[u8], magic: u32) -> Vec<u8> {
+    let mut bytes = ARM.to_vec();
+    bytes[..0x3c].fill(0);
+    bytes[..8].copy_from_slice(b"MZ\0\0zimg");
+    bytes[8..12].copy_from_slice(&1024u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&512u32.to_le_bytes());
+    bytes[24..24 + compression.len()].copy_from_slice(compression);
+    bytes[0x38..0x3c].copy_from_slice(&magic.to_le_bytes());
+    bytes[1024..1028].copy_from_slice(b"\x28\xb5\x2f\xfd");
+    let pe = PeFile64::parse(ARM).unwrap();
+    let optional =
+        pe.dos_header().nt_headers_offset() as usize + 4 + core::mem::size_of::<ImageFileHeader>();
+    let size = optional + core::mem::offset_of!(ImageOptionalHeader64, size_of_image);
+    bytes[size..size + 4].copy_from_slice(&4608u32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn recognizes_zboot_layout_without_bypassing_authentication() {
+    for (compression, magic) in [(b"zstd".as_slice(), 0x8182_23cd), (b"zstd22", 0)] {
+        let bytes = zboot_fixture(compression, magic);
+        super::pe::LinuxImage::parse(&bytes, Architecture::Aarch64).unwrap();
+        assert!(matches!(
+            VerifiedKernel::verify(bytes, VENDOR, &[], Architecture::Aarch64),
+            Err(VerifyError::Digest)
+        ));
+    }
+}
+
+#[test]
+fn rejects_zboot_payloads_outside_sections() {
+    for (start, length) in [(512u32, 512u32), (1024, 513), (1024, 0), (1024, u32::MAX)] {
+        let mut bytes = zboot_fixture(b"zstd", 0x8182_23cd);
+        bytes[8..12].copy_from_slice(&start.to_le_bytes());
+        bytes[12..16].copy_from_slice(&length.to_le_bytes());
+        bytes[start as usize..start as usize + 4].copy_from_slice(b"\x28\xb5\x2f\xfd");
+        assert!(matches!(
+            super::pe::LinuxImage::parse(&bytes, Architecture::Aarch64),
+            Err(VerifyError::Layout { .. })
+        ));
+    }
+}
+
+#[test]
+fn rejects_unknown_zboot_headers_and_native_partial_image_size() {
+    for (offset, value) in [(4, b'x'), (16, 1), (24, b'x'), (55, 1), (56, 1)] {
+        let mut bytes = zboot_fixture(b"zstd", 0x8182_23cd);
+        bytes[offset] = value;
+        assert!(matches!(
+            super::pe::LinuxImage::parse(&bytes, Architecture::Aarch64),
+            Err(VerifyError::Linux)
+        ));
+    }
+    let mut bytes = zboot_fixture(b"zstd", 0x8182_23cd);
+    bytes[..0x3c].copy_from_slice(&ARM[..0x3c]);
+    assert!(matches!(
+        super::pe::LinuxImage::parse(&bytes, Architecture::Aarch64),
+        Err(VerifyError::Layout { .. })
+    ));
+}
+
 #[test]
 fn authenticates_rsa_sha384_and_sha512_certificate_chains() {
     for (image, vendor) in [

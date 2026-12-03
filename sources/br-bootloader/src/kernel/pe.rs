@@ -16,6 +16,11 @@ const MAX_SIGNATURE_BYTES: usize = 64 * 1024;
 const MAX_SECTIONS: usize = 32;
 const WIN_CERT_HEADER: usize = 8;
 
+enum LinuxHeader {
+    Native,
+    Zboot { payload: Range<usize> },
+}
+
 #[derive(Debug)]
 pub(super) struct LinuxImage<'a> {
     bytes: &'a [u8],
@@ -49,7 +54,7 @@ impl<'a> LinuxImage<'a> {
             header.file_header.machine.get(LE) == machine,
             super::verify_error::LinuxSnafu
         );
-        linux_header(bytes, architecture)?;
+        let linux_header = linux_header(bytes, architecture)?;
         ensure!(
             optional.subsystem() == pe::IMAGE_SUBSYSTEM_EFI_APPLICATION
                 && header.file_header.characteristics.get(LE) & pe::IMAGE_FILE_EXECUTABLE_IMAGE
@@ -101,7 +106,9 @@ impl<'a> LinuxImage<'a> {
                 && section_alignment.is_power_of_two()
                 && section_alignment >= file_alignment
                 && optional.size_of_headers().is_multiple_of(file_alignment)
-                && optional.size_of_image().is_multiple_of(section_alignment),
+                && (optional.size_of_image().is_multiple_of(section_alignment)
+                    || matches!(linux_header, LinuxHeader::Zboot { .. })
+                        && optional.size_of_image().is_multiple_of(file_alignment)),
             super::verify_error::LayoutSnafu {
                 reason: "PE alignment"
             }
@@ -215,6 +222,14 @@ impl<'a> LinuxImage<'a> {
                 reason: "certificate overlaps headers"
             }
         );
+        if let LinuxHeader::Zboot { payload } = linux_header {
+            ensure!(
+                payload.start >= header_end && payload.end <= raw_end,
+                super::verify_error::LayoutSnafu {
+                    reason: "zboot payload outside sections"
+                }
+            );
+        }
         ranges.push(raw_end..certificate_start);
         let certificate = bytes
             .get(certificate_start..)
@@ -274,7 +289,7 @@ impl<'a> LinuxImage<'a> {
     }
 }
 
-fn linux_header(bytes: &[u8], architecture: Architecture) -> Result<(), VerifyError> {
+fn linux_header(bytes: &[u8], architecture: Architecture) -> Result<LinuxHeader, VerifyError> {
     let valid = match architecture {
         Architecture::X86_64 => {
             bytes.get(0x1fe..0x200) == Some(b"\x55\xaa")
@@ -289,8 +304,37 @@ fn linux_header(bytes: &[u8], architecture: Architecture) -> Result<(), VerifyEr
                     .is_some_and(|size| size.iter().any(|byte| *byte != 0))
         }
     };
-    ensure!(valid, super::verify_error::LinuxSnafu);
-    Ok(())
+    if valid {
+        return Ok(LinuxHeader::Native);
+    }
+    ensure!(
+        architecture == Architecture::Aarch64
+            && bytes.get(..8) == Some(b"MZ\0\0zimg")
+            && bytes.get(16..24) == Some(&[0; 8])
+            && bytes.get(24..56).is_some_and(|compression| {
+                compression
+                    .strip_prefix(b"zstd\0")
+                    .or_else(|| compression.strip_prefix(b"zstd22\0"))
+                    .is_some_and(|padding| padding.iter().all(|byte| *byte == 0))
+            })
+            && matches!(le_u32(bytes, 0x38)?, 0 | 0x8182_23cd),
+        super::verify_error::LinuxSnafu
+    );
+    let start = usize32(le_u32(bytes, 8)?)?;
+    let length = usize32(le_u32(bytes, 12)?)?;
+    let end = add(start, length)?;
+    ensure!(
+        start >= 64
+            && length >= 4
+            && end <= bytes.len()
+            && bytes.get(start..add(start, 4)?) == Some(b"\x28\xb5\x2f\xfd"),
+        super::verify_error::LayoutSnafu {
+            reason: "invalid zboot payload"
+        }
+    );
+    Ok(LinuxHeader::Zboot {
+        payload: start..end,
+    })
 }
 
 fn layout(reason: &'static str) -> VerifyError {
