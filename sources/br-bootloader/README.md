@@ -76,3 +76,32 @@ The library tests cover slot selection, interrupted GPT writes, configuration gr
 Public signed fixtures include both PE machine types and invalid signing chains.
 Source checks do not establish firmware compatibility or in-place update behavior.
 Those checks require built images and actual boot, settings, refusal, update, downgrade, and recovery tests.
+
+## Image checks
+
+`tools/test-rust-bootloader` boots disposable copies of an assembled x86_64 image.
+It requires Python 3.11 or later, QEMU, swtpm, e2fsprogs, gdisk, and sbsigntools.
+Use Secure Boot OVMF code and two matching variable stores: one containing the image's firmware db certificate and one containing an unrelated certificate.
+Both stores must have Secure Boot enabled and setup mode disabled.
+
+Run this command from the repository root.
+The output directory must be new and its path must contain no whitespace.
+
+```sh
+tools/test-rust-bootloader \
+    --image /path/to/os.raw \
+    --data /path/to/data.raw \
+    --firmware /path/to/OVMF_CODE.secboot.fd \
+    --vars /path/to/trusted-vars.fd \
+    --wrong-vars /path/to/unrelated-vars.fd \
+    --output /path/to/results
+```
+
+The runner checks trusted boot, firmware rejection of an untrusted loader, rejection of modified or unsigned kernels, rejection of modified configuration and signatures, a missing optional bootconfig file, retry exhaustion followed by booting the other slot, and legacy BIOS boot.
+Successful UEFI cases require Secure Boot and the loader's verified single kernel measurement.
+Each case records input hashes, the QEMU command, serial output, and a result.
+The retry case reuses the disk changed by the failed first boot.
+
+This runner establishes boot behavior on the selected OVMF version.
+It does not test settings API changes, dm-verity failure recovery, the updater, or another firmware platform.
+Run those tests separately against the same packaged image.

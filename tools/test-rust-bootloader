@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Boot disposable x86 images and test authentication and slot recovery."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import time
+
+
+CASES = (
+    "boot", "wrong-db", "kernel-bytes", "kernel-unsigned", "config-bytes",
+    "config-signature", "missing-bootconfig", "retry-fallback", "bios",
+)
+
+
+def command(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def copy(source, destination):
+    command("cp", "--reflink=auto", "--sparse=always", str(source), str(destination))
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def record(path, value):
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def partitions(path):
+    with path.open("rb") as disk:
+        disk.seek(512)
+        header = disk.read(92)
+        assert header[:8] == b"EFI PART"
+        table, count, size = struct.unpack_from("<QII", header, 72)
+        disk.seek(table * 512)
+        entries = disk.read(count * size)
+    result = {}
+    for index in range(count):
+        entry = entries[index * size:(index + 1) * size]
+        if not any(entry[:16]):
+            continue
+        name = entry[56:128].decode("utf-16-le").rstrip("\0")
+        start, end, flags = struct.unpack_from("<QQQ", entry, 32)
+        result[name] = (index + 1, start * 512, (end - start + 1) * 512, flags)
+    return result
+
+
+def extract(image, partition, output):
+    with image.open("rb") as disk, output.open("wb") as stream:
+        disk.seek(partition[1])
+        remaining = partition[2]
+        while remaining:
+            block = disk.read(min(remaining, 8 * 1024 * 1024))
+            assert block, "short partition read"
+            stream.write(block)
+            remaining -= len(block)
+
+
+def install(image, partition, source):
+    assert source.stat().st_size <= partition[2]
+    with image.open("r+b") as disk, source.open("rb") as stream:
+        disk.seek(partition[1])
+        while block := stream.read(8 * 1024 * 1024):
+            disk.write(block)
+
+
+def mutate(image, output, case):
+    parts = partitions(image)
+    if case in ("boot", "wrong-db", "bios"):
+        return
+    if case == "retry-fallback":
+        for suffix in ("BOOT", "ROOT", "HASH"):
+            a, b = (parts[f"BOTTLEROCKET-{suffix}-{slot}"] for slot in ("A", "B"))
+            payload = output / f"{suffix}.partition"
+            extract(image, a, payload)
+            install(image, b, payload)
+        command(
+            "sgdisk",
+            f"--attributes={parts['BOTTLEROCKET-BOOT-A'][0]}:=:0x0012000000000000",
+            f"--attributes={parts['BOTTLEROCKET-BOOT-B'][0]}:=:0x0101000000000000",
+            str(image), capture_output=True,
+        )
+    if case == "missing-bootconfig":
+        partition = parts["BOTTLEROCKET-PRIVATE"]
+        filesystem = output / "private.ext4"
+        extract(image, partition, filesystem)
+        command("debugfs", "-w", "-R", "rm /bootconfig.data", str(filesystem), capture_output=True)
+        install(image, partition, filesystem)
+        return
+    partition = parts["BOTTLEROCKET-BOOT-A"]
+    filesystem = output / "boot.ext4"
+    extract(image, partition, filesystem)
+    path = {
+        "kernel-bytes": "/vmlinuz",
+        "kernel-unsigned": "/vmlinuz",
+        "retry-fallback": "/vmlinuz",
+        "config-bytes": "/grub/grub.cfg",
+        "config-signature": "/grub/grub.cfg.sig",
+    }[case]
+    payload = output / "payload"
+    command("debugfs", "-R", f"dump {path} {payload}", str(filesystem), capture_output=True)
+    if case == "kernel-unsigned":
+        command("sbattach", "--remove", str(payload), capture_output=True)
+    else:
+        value = bytearray(payload.read_bytes())
+        if path == "/vmlinuz":
+            pe = struct.unpack_from("<I", value, 60)[0]
+            optional_size = struct.unpack_from("<H", value, pe + 20)[0]
+            offset = struct.unpack_from("<I", value, pe + 24 + optional_size + 20)[0]
+        elif case == "config-bytes":
+            offset = value.index(b"set ")
+        else:
+            offset = len(value) - 1
+        value[offset] ^= 1
+        payload.write_bytes(value)
+    script = output / "debugfs.commands"
+    script.write_text(f"rm {path}\nwrite {payload} {path}\n")
+    command("debugfs", "-w", "-f", str(script), str(filesystem), capture_output=True)
+    install(image, partition, filesystem)
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def boot(args, image, output, case):
+    output.mkdir()
+    copy(image, output / "os.raw")
+    copy(args.data, output / "data.raw")
+    variables = args.wrong_vars if case == "wrong-db" else args.vars
+    if case != "bios":
+        copy(variables, output / "vars.fd")
+    argv = [
+        "qemu-system-x86_64", "-name", f"rust-bootloader-{case}",
+        "-machine", "q35,smm=on,accel=tcg", "-cpu", "max", "-smp", "2", "-m", "2048",
+        "-drive", "index=0,if=virtio,format=raw,file=os.raw",
+        "-drive", "index=1,if=virtio,format=raw,file=data.raw",
+        "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
+        "-display", "none", "-serial", "file:serial.log", "-monitor", "none",
+        "-no-reboot", "-no-shutdown",
+    ]
+    if case != "bios":
+        argv += [
+            "-global", "driver=cfi.pflash01,property=secure,value=on",
+            "-drive", f"if=pflash,format=raw,unit=0,file={args.firmware},readonly=on",
+            "-drive", "if=pflash,format=raw,unit=1,file=vars.fd",
+        ]
+    record(output / "inputs.json", {
+        str(path): digest(path) for path in
+        ([image, args.data] if case == "bios" else [image, args.data, args.firmware, variables])
+    })
+    tpm = None
+    try:
+        with (output / "qemu.log").open("wb") as log, (output / "swtpm.log").open("wb") as tpm_log:
+            if case != "bios":
+                (output / "tpm-state").mkdir()
+                tpm = subprocess.Popen([
+                    "swtpm", "socket", "--tpm2", "--tpmstate", "dir=tpm-state",
+                    "--ctrl", "type=unixio,path=swtpm.sock", "--flags", "not-need-init",
+                ], cwd=output, stdout=tpm_log, stderr=tpm_log)
+                for _ in range(100):
+                    if (output / "swtpm.sock").exists():
+                        break
+                    assert tpm.poll() is None, "swtpm exited"
+                    time.sleep(0.05)
+                assert (output / "swtpm.sock").exists(), "swtpm socket missing"
+                argv += [
+                    "-chardev", "socket,id=chrtpm,path=swtpm.sock",
+                    "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-tis,tpmdev=tpm0",
+                ]
+            record(output / "qemu.argv.json", argv)
+            process = subprocess.Popen(argv, cwd=output, stdout=log, stderr=log)
+            record(output / "process.json", {"pid": process.pid})
+            deadline = time.monotonic() + args.timeout
+            try:
+                while time.monotonic() < deadline and process.poll() is None:
+                    serial = output / "serial.log"
+                    text = serial.read_text(errors="replace") if serial.exists() else ""
+                    if re.search(
+                        r"Welcome to Bottlerocket|BRBOOT failure|Kernel panic|Access Denied|Security Violation",
+                        text,
+                    ):
+                        break
+                    time.sleep(0.5)
+            finally:
+                stop(process)
+    finally:
+        if tpm is not None:
+            stop(tpm)
+    return (output / "serial.log").read_text(errors="replace")
+
+
+def require_boot(text, case):
+    assert "Welcome to Bottlerocket" in text, text
+    assert "BRBOOT failure" not in text, text
+    assert "Kernel panic" not in text, text
+    if case != "bios":
+        assert "BRBOOT SecureBoot=1" in text, text
+        assert "BRBOOT kernel-measurements=1 PCR4-replay=true" in text, text
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("image", "data", "firmware", "vars", "output"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--wrong-vars", type=Path)
+    parser.add_argument("--case", choices=CASES, action="append", dest="cases")
+    parser.add_argument("--timeout", type=int, default=180)
+    args = parser.parse_args()
+    for name in ("image", "data", "firmware", "vars", "output", "wrong_vars"):
+        value = getattr(args, name)
+        if value is not None:
+            setattr(args, name, value.resolve())
+    cases = args.cases or list(CASES)
+    if "wrong-db" in cases and args.wrong_vars is None:
+        parser.error("--wrong-vars is required for wrong-db")
+    if re.search(r"\s", str(args.output)):
+        parser.error("--output must not contain whitespace because debugfs commands use paths")
+    args.output.mkdir()
+    for case in cases:
+        output = args.output / case
+        output.mkdir()
+        image = output / "input.raw"
+        copy(args.image, image)
+        mutate(image, output, case)
+        text = boot(args, image, output / "first", case)
+        if case in ("boot", "missing-bootconfig", "bios"):
+            require_boot(text, case)
+        elif case == "wrong-db":
+            assert "Access Denied" in text or "Security Violation" in text, text
+            assert "BRBOOT loader-version" not in text, text
+            assert "Welcome to Bottlerocket" not in text, text
+        else:
+            assert "BRBOOT failure" in text, text
+            assert "BRBOOT StartImage" not in text, text
+            assert "Welcome to Bottlerocket" not in text, text
+            if case == "retry-fallback":
+                changed = output / "first/os.raw"
+                assert (partitions(changed)["BOTTLEROCKET-BOOT-A"][3] >> 52) & 15 == 0
+                require_boot(boot(args, changed, output / "second", case), case)
+        record(output / "result.json", {"case": case, "passed": True})
+        print(f"PASS {case}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
