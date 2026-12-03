@@ -14,6 +14,13 @@ CASES = (
     "boot", "wrong-db", "kernel-bytes", "kernel-unsigned", "config-bytes",
     "config-signature", "missing-bootconfig", "retry-fallback", "bios",
 )
+FAILURES = {
+    "kernel-bytes": "Kernel Authenticode digest does not match",
+    "kernel-unsigned": "Invalid kernel PE layout: missing certificate directory",
+    "config-bytes": "Boot artifact digest does not match",
+    "config-signature": "Boot artifact signature does not verify",
+    "retry-fallback": "Kernel Authenticode digest does not match",
+}
 
 
 def command(*args, **kwargs):
@@ -244,7 +251,9 @@ def main():
             assert "BRBOOT loader-version" not in text, text
             assert "Welcome to Bottlerocket" not in text, text
         else:
-            assert "BRBOOT failure" in text, text
+            assert "BRBOOT SecureBoot=1" in text, text
+            assert "BRBOOT failure: Cannot authenticate selected boot payload" in text, text
+            assert f"BRBOOT caused-by: {FAILURES[case]}" in text, text
             assert "BRBOOT StartImage" not in text, text
             assert "Welcome to Bottlerocket" not in text, text
             if case == "retry-fallback":
