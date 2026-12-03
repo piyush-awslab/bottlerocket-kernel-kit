@@ -8,4 +8,4 @@ publish = false
 
 [dependencies]
 cargo-readme.workspace = true
-snafu.workspace = true
+snafu = { workspace = true, features = ["std"] }

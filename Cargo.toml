@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "kits/bottlerocket-kernel-kit",
+    "packages/br-bootloader",
     "packages/grub",
     "packages/kernel-6.1",
     "packages/kernel-6.12",
