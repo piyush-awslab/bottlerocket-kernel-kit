@@ -2,6 +2,11 @@
 # Firmware consumes PE/COFF, which the ELF debug-package and strip steps cannot process.
 %global debug_package %{nil}
 %global __strip %{_bindir}/true
+%if "%{_cross_arch}" == "aarch64"
+%global __cargo /usr/libexec/rust-uefi/bin/cargo
+%global __rustc /usr/libexec/rust-uefi/bin/rustc
+%global __rustdoc /usr/libexec/rust-uefi/bin/rustdoc
+%endif
 %global __cargo_target %{_cross_arch}-unknown-uefi
 %global efidir /boot/efi/EFI/BOOT
 %global cross_generate_sbom %{shrink: \

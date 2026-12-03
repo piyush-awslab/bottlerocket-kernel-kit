@@ -63,14 +63,28 @@ It refuses unexpected kernel measurements.
 
 ## Source checks
 
-Run these commands from `sources`.
+Run these commands from `sources` inside the companion SDK.
 
 ```sh
 cargo test -p bottlerocket-boot-policy -p br-bootloader --locked
 cargo clippy -p bottlerocket-boot-policy -p br-bootloader --all-targets --locked -- -D warnings
 cargo build -p br-bootloader-efi --features firmware --release --target x86_64-unknown-uefi
-cargo build -p br-bootloader-efi --features firmware --release --target aarch64-unknown-uefi
+RUSTC=/usr/libexec/rust-uefi/bin/rustc \
+RUSTDOC=/usr/libexec/rust-uefi/bin/rustdoc \
+    /usr/libexec/rust-uefi/bin/cargo build -p br-bootloader-efi \
+    --features firmware --release --target aarch64-unknown-uefi
 ```
+
+The ARM firmware RPM selects the SDK's complete, pinned upstream Rust 1.98
+toolchain under `/usr/libexec/rust-uefi`.
+The x86 firmware RPM and Linux packages use the SDK's default compiler.
+The kernel kit therefore requires the companion SDK change before enabling
+the ARM loader.
+The default compiler's ARM EFI application links successfully, but that check
+does not establish boot compatibility.
+The same loader source built with Rust 1.98 boots the tested EC2 ARM families.
+The tested Rust 1.99 builds stall before kernel handoff.
+The compiler-level cause remains unproven.
 
 The library tests cover slot selection, interrupted GPT writes, configuration grammar, OpenPGP authentication, Authenticode verification, and revocation.
 Public signed fixtures include both PE machine types and invalid signing chains.
