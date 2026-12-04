@@ -1,0 +1,17 @@
+[Unit]
+Description=Activate NVIDIA pb driver files
+DefaultDependencies=no
+Before=drivers.target
+After=ldconfig.service
+RefuseManualStart=true
+RefuseManualStop=true
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/bin/mount --bind __NVIDIA_ROOT__ __LIBDIR__/nvidia/current
+ExecStart=/usr/sbin/ldconfig -X
+StandardError=journal+console
+
+[Install]
+RequiredBy=drivers.target
