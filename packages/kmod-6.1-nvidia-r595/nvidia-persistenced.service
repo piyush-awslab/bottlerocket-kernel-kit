@@ -1,5 +1,7 @@
 [Unit]
 Description=NVIDIA Persistence Daemon
+Requires=drivers.target
+After=drivers.target
 # Ensure persistenced starts after /dev/nvidia* exists
 After=nvidia-lts-load-tesla-kernel-modules.service nvidia-lts-load-open-gpu-kernel-modules.service nvidia-lts-load-grid-kernel-modules.service
 After=nvidia-pb-load-tesla-kernel-modules.service nvidia-pb-load-open-gpu-kernel-modules.service nvidia-pb-load-grid-kernel-modules.service

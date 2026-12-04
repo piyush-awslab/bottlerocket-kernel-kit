@@ -1,5 +1,7 @@
 [Unit]
 Description=NVIDIA MIG manager service
+Requires=drivers.target
+After=drivers.target
 After=nvidia-fabricmanager.service nvidia-persistenced.service
 RefuseManualStart=true
 RefuseManualStop=true

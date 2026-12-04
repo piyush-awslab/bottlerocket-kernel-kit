@@ -4,7 +4,6 @@
 %global tesla_ver %{tesla_major}.%{tesla_minor}.%{tesla_patch}
 %global grid_ver grid-20.2
 %global gdrcopy_ver 2.6
-# NVIDIA path macros namespaced to the "pb" branch; overlaid onto canonical paths at boot.
 %cross_nvidia_paths pb
 %if "%{?_cross_arch}" == "aarch64"
 %global nvidia_arch sbsa
@@ -88,12 +87,8 @@ Source603: nvidia-gdrcopy-pb-tmpfiles.conf
 # GDRcopy
 Source700: https://github.com/NVIDIA/gdrcopy/archive/v%{gdrcopy_ver}/gdrcopy-%{gdrcopy_ver}.tar.gz
 
-# Overlay activation units, split by concern: driver (lib/bin/modules) and config
-# (/etc). Run unconditionally in a single-driver image; gated per-branch by
-# the nvidia-select-branch gate drop-ins in a dual-branch image.
-Source800: nvidia-pb-overlay-driver.service.in
+Source800: nvidia-pb-activate-driver.service.in
 Source801: nvidia-pb-overlay-config.service.in
-Source802: nvidia-pb-ldconfig.service
 
 Patch001: 0001-makefile-allow-to-use-any-kernel-arch.patch
 
@@ -323,6 +318,15 @@ mv gdrdrv.ko ../../gdrdrv-open-gpu.ko
 popd
 
 %install
+. %{_builddir}/sources/nvidia-layout/install-aliases.sh
+nvidia_buildroot="%{buildroot}"
+nvidia_current="%{_cross_libdir}/nvidia/current"
+nvidia_alias_lists="%{_builddir}/nvidia-aliases"
+install -d "${nvidia_alias_lists}"
+for package in tesla open-gpu mps gdrcopy grid; do
+  : > "${nvidia_alias_lists}/${package}.files"
+done
+
 install -d %{buildroot}%{nvidia_libdir}
 install -d %{buildroot}%{nvidia_libdir}/nvidia/tesla
 install -d %{buildroot}%{_cross_tmpfilesdir}
@@ -587,26 +591,50 @@ install -p -m 0644 \
 
 install -p -m 0644 %{S:603} %{buildroot}%{_cross_tmpfilesdir}/nvidia-%{nvidia_branch}-gdrcopy.conf
 
-# Overlay activation services
-sed -e 's|__NVIDIA_ROOT__|%{nvidia_root}|g' %{S:800} > nvidia-pb-overlay-driver.service
+sed -e 's|__NVIDIA_ROOT__|%{nvidia_root}|g' \
+  -e 's|__LIBDIR__|%{_cross_libdir}|g' %{S:800} > nvidia-pb-activate-driver.service
 sed -e 's|__NVIDIA_ROOT__|%{nvidia_root}|g' %{S:801} > nvidia-pb-overlay-config.service
 install -p -m 0644 \
-  nvidia-pb-overlay-driver.service \
+  nvidia-pb-activate-driver.service \
   nvidia-pb-overlay-config.service \
   %{buildroot}%{_cross_unitdir}
-install -p -m 0644 %{S:802} %{buildroot}%{_cross_unitdir}/nvidia-pb-ldconfig.service
 
-# Canonical overlay mountpoints. These directories are the targets the overlay
-# service mounts onto, and must exist in the image or the mount fails.
+install -d %{buildroot}%{_cross_libdir}/nvidia/current
 install -d %{buildroot}%{_cross_datadir}/nvidia
-install -d %{buildroot}%{_cross_datadir}/vulkan
-install -d %{buildroot}%{_cross_datadir}/glvnd
-install -d %{buildroot}%{_cross_datadir}/egl
+install -d %{buildroot}%{_cross_factorydir}%{_cross_sysconfdir}/ld.so.conf.d
+sed -e 's|__LIBDIR__|%{_cross_libdir}|' \
+  %{_builddir}/sources/nvidia-layout/ld.so.conf.in > nvidia.conf
+install -p -m 0644 nvidia.conf %{buildroot}%{_cross_factorydir}%{_cross_sysconfdir}/ld.so.conf.d/
+
+for binary in nvidia-smi nvidia-debugdump nvidia-persistenced nvidia-modprobe nv-fabricmanager nvswitch-audit; do
+  alias_driver_path tesla "bin/${binary}" "%{_cross_bindir}/${binary}"
+done
+for binary in nvidia-cuda-mps-control nvidia-cuda-mps-server; do
+  alias_driver_path mps "bin/${binary}" "%{_cross_bindir}/${binary}"
+done
+%if "%{_cross_arch}" == "x86_64"
+alias_driver_path grid bin/nvidia-gridd %{_cross_bindir}/nvidia-gridd
+alias_driver_path grid share/nvidia/grid %{_cross_datadir}/nvidia/grid
+%endif
+alias_driver_path tesla share/nvidia/tesla %{_cross_datadir}/nvidia/tesla
+alias_driver_path open-gpu share/nvidia/open-gpu %{_cross_datadir}/nvidia/open-gpu
+alias_driver_path gdrcopy share/nvidia/gdrcopy %{_cross_datadir}/nvidia/gdrcopy
+alias_driver_path tesla share/nvidia/nvoptix.bin %{_cross_datadir}/nvidia/nvoptix.bin
+alias_driver_path tesla share/nvidia/open-gpu-supported-devices.json %{_cross_datadir}/nvidia/open-gpu-supported-devices.json
+
+for descriptor in \
+  vulkan/icd.d/nvidia_icd.json \
+  vulkan/icd.d/nvidia_layers.json \
+  vulkan/implicit_layer.d/nvidia_layers.json \
+  glvnd/egl_vendor.d/10_nvidia.json \
+  egl/egl_external_platform.d/10_nvidia_wayland.json \
+  egl/egl_external_platform.d/15_nvidia_gbm.json; do
+  alias_driver_path tesla "share/${descriptor}" "%{_cross_datadir}/${descriptor}"
+done
 
 %files
 %{_cross_attribution_file}
 %dir %{_cross_libexecdir}/nvidia
-# Branch-namespaced storage root (overlaid onto canonical paths at boot)
 %dir %{_cross_datadir}/.nvidia
 %dir %{nvidia_root}
 %dir %{nvidia_datadir}
@@ -614,7 +642,6 @@ install -d %{buildroot}%{_cross_datadir}/egl
 %dir %{nvidia_libdir}
 %dir %{nvidia_libdir}/nvidia/tesla
 %{nvidia_libdir}/nvidia/tesla/*
-# Canonical overlay mountpoint
 %dir %{_cross_datadir}/nvidia
 %dir %{_cross_libdir}/modules-load.d
 %dir %{_cross_factorydir}%{_cross_sysconfdir}/drivers
@@ -624,23 +651,28 @@ install -d %{buildroot}%{_cross_datadir}/egl
 %{_cross_tmpfilesdir}/nvidia.conf
 %{_cross_libdir}/modules-load.d/nvidia-dependencies.conf
 
-# Overlay activation services
-%{_cross_unitdir}/nvidia-pb-overlay-driver.service
+%{_cross_unitdir}/nvidia-pb-activate-driver.service
 %{_cross_unitdir}/nvidia-pb-overlay-config.service
-%{_cross_unitdir}/nvidia-pb-ldconfig.service
+%dir %{_cross_libdir}/nvidia
+%dir %{_cross_libdir}/nvidia/current
+%{_cross_factorydir}%{_cross_sysconfdir}/ld.so.conf.d/nvidia.conf
 
-%files tesla
+%files tesla -f %{_builddir}/nvidia-aliases/tesla.files
 %license NVidiaEULAforAWS.pdf
 %license fabricmanager-linux-%{nvidia_arch}-%{tesla_ver}-archive/usr/share/licenses/nvidia-fabricmanager/third-party-notices.txt
 %dir %{_cross_datadir}/egl
+%dir %{_cross_datadir}/egl/egl_external_platform.d
 %dir %{nvidia_datadir}/egl
 %dir %{nvidia_datadir}/egl/egl_external_platform.d
 %dir %{_cross_datadir}/glvnd
+%dir %{_cross_datadir}/glvnd/egl_vendor.d
 %dir %{nvidia_datadir}/glvnd
 %dir %{nvidia_datadir}/glvnd/egl_vendor.d
 %dir %{nvidia_datadir}/nvidia/tesla
 %dir %{nvidia_datadir}/nvidia/tesla/module-objects.d
 %dir %{_cross_datadir}/vulkan
+%dir %{_cross_datadir}/vulkan/icd.d
+%dir %{_cross_datadir}/vulkan/implicit_layer.d
 %dir %{nvidia_datadir}/vulkan
 %dir %{nvidia_datadir}/vulkan/icd.d
 %dir %{nvidia_datadir}/vulkan/implicit_layer.d
@@ -731,8 +763,6 @@ install -d %{buildroot}%{_cross_datadir}/egl
 # systemd units
 %{_cross_unitdir}/nvidia-persistenced.service
 
-# ICD / vendor descriptors (branch-namespaced; overlaid onto the canonical path
-# by nvidia-pb-overlay-driver.service)
 %{nvidia_datadir}/vulkan/icd.d/nvidia_icd.json
 %{nvidia_datadir}/vulkan/icd.d/nvidia_layers.json
 %{nvidia_datadir}/vulkan/implicit_layer.d/nvidia_layers.json
@@ -864,7 +894,7 @@ install -d %{buildroot}%{_cross_datadir}/egl
 %exclude %{nvidia_libdir}/libnvidia-wayland-client.so.%{tesla_ver}
 %endif
 
-%files open-gpu
+%files open-gpu -f %{_builddir}/nvidia-aliases/open-gpu.files
 %license COPYING
 %dir %{nvidia_datadir}/nvidia/open-gpu/drivers
 %dir %{_cross_factorydir}/nvidia/%{nvidia_branch}/open-gpu
@@ -877,7 +907,7 @@ install -d %{buildroot}%{_cross_datadir}/egl
 
 # GRID driver files
 %if "%{_cross_arch}" == "x86_64"
-%files grid
+%files grid -f %{_builddir}/nvidia-aliases/grid.files
 %license COPYING
 %license NvidiaGridAWSUserLicenseAgreement.DOCX
 %license NVIDIA-Linux-x86_64-%{tesla_ver}-grid-aws/grid-third-party-licenses.txt
@@ -909,13 +939,13 @@ install -d %{buildroot}%{_cross_datadir}/egl
 %license nscq-%{nvidia_arch}-%{tesla_ver}-archive/usr/share/licenses/libnvidia-nscq/LICENSE
 %{nvidia_libdir}/libnvidia-nscq.so.*
 
-%files mps
+%files mps -f %{_builddir}/nvidia-aliases/mps.files
 %{nvidia_bindir}/nvidia-cuda-mps-control
 %{nvidia_bindir}/nvidia-cuda-mps-server
 %{_cross_libexecdir}/nvidia/%{nvidia_branch}/tesla/bin/nvidia-cuda-mps-control
 %{_cross_libexecdir}/nvidia/%{nvidia_branch}/tesla/bin/nvidia-cuda-mps-server
 
-%files gdrcopy
+%files gdrcopy -f %{_builddir}/nvidia-aliases/gdrcopy.files
 %license gdrcopy-LICENSE
 %dir %{nvidia_datadir}/nvidia/gdrcopy
 %dir %{nvidia_datadir}/nvidia/gdrcopy/open-gpu
