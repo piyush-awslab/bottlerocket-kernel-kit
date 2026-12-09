@@ -1,0 +1,27 @@
+[package]
+name = "uefi-observer"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "uefi-observer"
+path = "src/main.rs"
+test = false
+bench = false
+required-features = ["firmware"]
+
+[features]
+firmware = ["dep:uefi", "dep:uefi-raw"]
+
+[dependencies]
+sha2 = { version = "0.11", default-features = false }
+snafu = { version = "0.8", default-features = false, features = ["rust_1_81"] }
+uefi = { version = "0.41", optional = true, features = ["alloc", "global_allocator"] }
+uefi-raw = { version = "0.17", optional = true }
+
+[profile.release]
+debug = true
