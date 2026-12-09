@@ -21,31 +21,34 @@ const CODE_SIGNING: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5
 const MAX_CERTIFICATE_BYTES: usize = 16 * 1024;
 
 #[derive(Debug)]
-pub(super) struct Chain {
-    pub certificates: [Certificate; 2],
+pub(super) struct Chain<'a> {
+    certificates: [&'a Certificate; 2],
     signer_key: PublicKey,
 }
 
-impl Chain {
-    pub fn new(signer: Certificate, vendor: Certificate) -> Result<Self, VerifyError> {
-        let vendor_key = validate(&vendor, Role::Vendor)?;
-        let signer_key = validate(&signer, Role::Signer)?;
+impl<'a> Chain<'a> {
+    pub(super) fn new(
+        signer: &'a Certificate,
+        vendor: &'a Certificate,
+    ) -> Result<Self, VerifyError> {
+        let vendor_key = validate(vendor, Role::Vendor)?;
+        let signer_key = validate(signer, Role::Signer)?;
         ensure!(
             vendor.tbs_certificate.issuer == vendor.tbs_certificate.subject,
             super::verify_error::CertificateSnafu {
                 reason: "vendor root is not self-issued"
             }
         );
-        verify_signature(&vendor, &vendor_key)?;
+        verify_signature(vendor, &vendor_key)?;
         ensure!(
             signer.tbs_certificate.issuer == vendor.tbs_certificate.subject,
             super::verify_error::CertificateSnafu {
                 reason: "signer issuer does not match vendor root"
             }
         );
-        verify_signature(&signer, &vendor_key)?;
-        let signer_authority = extension::<AuthorityKeyIdentifier>(&signer)?;
-        let vendor_subject = extension::<SubjectKeyIdentifier>(&vendor)?;
+        verify_signature(signer, &vendor_key)?;
+        let signer_authority = extension::<AuthorityKeyIdentifier>(signer)?;
+        let vendor_subject = extension::<SubjectKeyIdentifier>(vendor)?;
         if let Some(authority) = signer_authority {
             if let Some(identifier) = authority.key_identifier {
                 ensure!(
@@ -71,7 +74,11 @@ impl Chain {
         })
     }
 
-    pub fn signer_key(&self) -> &PublicKey {
+    pub(super) fn certificates(&self) -> &[&'a Certificate; 2] {
+        &self.certificates
+    }
+
+    pub(super) fn signer_key(&self) -> &PublicKey {
         &self.signer_key
     }
 }

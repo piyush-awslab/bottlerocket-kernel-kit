@@ -39,8 +39,7 @@ impl VerifiedKernel {
         let image = pe::LinuxImage::parse(&bytes, architecture)?;
         let digests = image.digests()?;
         let preferred_image_base = image.preferred_image_base();
-        let chain = signed::verify(image.signature(), &digests.sha256, vendor_der)?;
-        dbx::check(dbx, &digests, &chain)?;
+        signed::verify(image.signature(), &digests, vendor_der, dbx)?;
         let sha256 = Sha256::digest(&bytes).into();
         Ok(Self {
             bytes,

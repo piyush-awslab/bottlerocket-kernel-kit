@@ -69,22 +69,17 @@ Run these commands from `sources` inside the companion SDK.
 cargo test -p bottlerocket-boot-policy -p br-bootloader --locked
 cargo clippy -p bottlerocket-boot-policy -p br-bootloader --all-targets --locked -- -D warnings
 cargo build -p br-bootloader-efi --features firmware --release --target x86_64-unknown-uefi
-RUSTC=/usr/libexec/rust-uefi/bin/rustc \
-RUSTDOC=/usr/libexec/rust-uefi/bin/rustdoc \
-    /usr/libexec/rust-uefi/bin/cargo build -p br-bootloader-efi \
-    --features firmware --release --target aarch64-unknown-uefi
+cargo build -p br-bootloader-efi --features firmware --release --target aarch64-unknown-uefi
 ```
 
-The ARM firmware RPM selects the SDK's complete, pinned upstream Rust 1.98
-toolchain under `/usr/libexec/rust-uefi`.
-The x86 firmware RPM and Linux packages use the SDK's default compiler.
-The kernel kit therefore requires the companion SDK change before enabling
-the ARM loader.
-The default compiler's ARM EFI application links successfully, but that check
-does not establish boot compatibility.
-The same loader source built with Rust 1.98 boots the tested EC2 ARM families.
-The tested Rust 1.99 builds stall before kernel handoff.
-The compiler-level cause remains unproven.
+Both firmware RPMs use the SDK's default Rust compiler and UEFI target libraries.
+The kernel kit requires the companion SDK's UEFI targets and linker support.
+The private certificate chain borrows the signer and vendor certificates while
+retaining the checked signer key. Authentication and revocation complete before
+the certificate owners leave scope.
+Compiler and linker checks do not establish firmware compatibility.
+Qualification must identify the SDK, compiler, target libraries, and packaged EFI
+used by each boot and update test.
 
 The library tests cover slot selection, interrupted GPT writes, configuration grammar, OpenPGP authentication, Authenticode verification, and revocation.
 Public signed fixtures include both PE machine types and invalid signing chains.

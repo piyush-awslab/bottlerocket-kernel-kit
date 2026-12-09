@@ -35,10 +35,10 @@ struct CertificateHashes {
     sha512: [u8; 64],
 }
 
-pub(super) fn check(mut dbx: &[u8], image: &Digests, chain: &Chain) -> Result<(), VerifyError> {
+pub(super) fn check(mut dbx: &[u8], image: &Digests, chain: &Chain<'_>) -> Result<(), VerifyError> {
     ensure!(dbx.len() <= MAX_DBX_BYTES, super::verify_error::DbxSnafu);
-    let mut hashes = alloc::vec::Vec::with_capacity(chain.certificates.len());
-    for certificate in &chain.certificates {
+    let mut hashes = alloc::vec::Vec::with_capacity(chain.certificates().len());
+    for &certificate in chain.certificates() {
         let tbs = certificate
             .tbs_certificate
             .to_der()
@@ -92,7 +92,7 @@ pub(super) fn check(mut dbx: &[u8], image: &Digests, chain: &Chain) -> Result<()
                 SHA1 => data == image.sha1,
                 X509 => {
                     let revoked = certificate::decode(data)?;
-                    chain.certificates.iter().any(|certificate| {
+                    chain.certificates().iter().any(|&certificate| {
                         certificate == &revoked
                             || certificate.tbs_certificate.subject_public_key_info
                                 == revoked.tbs_certificate.subject_public_key_info

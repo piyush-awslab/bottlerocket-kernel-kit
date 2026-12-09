@@ -1,5 +1,6 @@
 use super::certificate::{self, Chain, RSA, SHA256};
-use super::VerifyError;
+use super::pe::Digests;
+use super::{dbx, VerifyError};
 use cms::cert::CertificateChoices;
 use cms::content_info::{CmsVersion, ContentInfo};
 use cms::signed_data::{SignedData, SignerIdentifier, SignerInfo};
@@ -38,9 +39,10 @@ struct DigestInfo {
 
 pub(super) fn verify(
     signature: &[u8],
-    digest: &[u8; 32],
+    image: &Digests,
     vendor_der: &[u8],
-) -> Result<Chain, VerifyError> {
+    dbx: &[u8],
+) -> Result<(), VerifyError> {
     let mut reader = SliceReader::new(signature).map_err(der_error)?;
     let content = ContentInfo::decode(&mut reader).map_err(der_error)?;
     let remaining = reader.remaining_len();
@@ -103,7 +105,7 @@ pub(super) fn verify(
         }
     );
     ensure!(
-        indirect.digest.digest.as_bytes() == digest,
+        indirect.digest.digest.as_bytes() == image.sha256,
         super::verify_error::DigestSnafu
     );
     let [signer] = signed.signer_infos.0.as_slice() else {
@@ -147,7 +149,7 @@ pub(super) fn verify(
                     reason: "ambiguous signer certificate"
                 }
             );
-            matching = Some(certificate.clone());
+            matching = Some(certificate);
         } else {
             ensure!(
                 certificate == &vendor,
@@ -158,12 +160,12 @@ pub(super) fn verify(
         }
     }
     let signer_certificate = matching.ok_or(unsupported("signer identity has no certificate"))?;
-    let chain = Chain::new(signer_certificate, vendor)?;
+    let chain = Chain::new(signer_certificate, &vendor)?;
     chain
         .signer_key()
         .pkcs1v15_verify::<Sha256>(&attributes, signer.signature.as_bytes())
         .map_err(|source| VerifyError::Signature { source })?;
-    Ok(chain)
+    dbx::check(dbx, image, &chain)
 }
 
 fn signed_attributes(
