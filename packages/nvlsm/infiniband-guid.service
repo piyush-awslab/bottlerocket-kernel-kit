@@ -1,5 +1,7 @@
 [Unit]
 Description=Write GUID for NVLink Subnet Manager
+Requires=drivers.target
+After=drivers.target
 
 [Service]
 Type=oneshot

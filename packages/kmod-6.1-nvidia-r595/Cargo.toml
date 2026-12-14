@@ -9,6 +9,7 @@ build = "../build.rs"
 path = "../packages.rs"
 
 [package.metadata.build-package]
+source-groups = ["nvidia-layout"]
 package-name = "kmod-6.1-nvidia-r595"
 releases-url = "https://docs.nvidia.com/datacenter/tesla/"
 

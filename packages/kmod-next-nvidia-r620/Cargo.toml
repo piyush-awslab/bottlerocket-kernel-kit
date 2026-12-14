@@ -9,6 +9,7 @@ build = "../build.rs"
 path = "../packages.rs"
 
 [package.metadata.build-package]
+source-groups = ["nvidia-layout"]
 package-name = "kmod-next-nvidia-r620"
 module-signing = true
 releases-url = "https://docs.nvidia.com/datacenter/tesla/"

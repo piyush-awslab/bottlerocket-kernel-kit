@@ -1,6 +1,7 @@
 [Unit]
 Description=Open GPU GRID License Check Fallback
-After=nvidia-lts-overlay-driver.service nvidia-pb-overlay-driver.service
+Requires=drivers.target
+After=drivers.target
 RefuseManualStart=true
 RefuseManualStop=true
 
