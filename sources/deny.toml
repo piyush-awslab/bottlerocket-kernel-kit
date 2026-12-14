@@ -21,7 +21,7 @@ allow = [
 ]
 
 exceptions = [
-
+    { name = "ucs2", version = "=0.3.3", allow = ["MPL-2.0"] },
 ]
 
 [bans]
@@ -32,7 +32,10 @@ wildcards = "deny"
 deny = []
 
 skip = [
-
+    # CMS and X509 use const-oid 0.9; RSA and digest use 0.10.
+    { name = "const-oid", version = "=0.9.6" },
+    # Existing workspace derives use syn 2; UEFI derives use syn 3.
+    { name = "syn", version = "=2.0.115" },
 ]
 
 skip-tree = [

@@ -17,7 +17,7 @@ regex.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_plain.workspace = true
 simplelog.workspace = true
-snafu.workspace = true
+snafu = { workspace = true, features = ["std"] }
 toml.workspace = true
 
 [dev-dependencies]

@@ -1,0 +1,23 @@
+[package]
+name = "br-bootloader-efi"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[[bin]]
+name = "br-bootloader"
+path = "src/main.rs"
+test = false
+bench = false
+required-features = ["firmware"]
+
+[features]
+firmware = []
+
+[dependencies]
+br-bootloader = { version = "0.1", path = "../br-bootloader" }
+sha2.workspace = true
+snafu.workspace = true
+uefi = { version = "0.41", features = ["alloc", "global_allocator", "logger"] }
+uefi-raw = "0.17"

@@ -1,6 +1,9 @@
 [workspace]
 resolver = "1"
 members = [
+    "boot-policy",
+    "br-bootloader",
+    "br-bootloader-efi",
     "generate-readme",
     "nvidia-migmanager",
 ]
@@ -15,8 +18,9 @@ log = "0.4.21"
 regex = "1"
 serde = "1"
 serde_plain = "1"
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 simplelog = "0.12"
-snafu = "0.8"
+snafu = { version = "0.8", default-features = false, features = ["rust_1_81"] }
 tempfile = "3"
 toml = "0.8"
 
